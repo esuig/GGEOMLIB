@@ -487,6 +487,65 @@ namespace ggeomlib
 			return l_convex_point_found;
 		}
 
+		bool ShootRayOnProfile(CPoint2& f_intersection_point,
+							   const CPoint2& f_ray_start_pt,
+							   const CPoint2& f_ray_direction,
+							   const double f_max_search_dist,
+							   int& f_intersected_seg_id
+							   )
+		{
+			if (size() < 3)
+			{
+				return false;
+			}
+
+			double l_minimum_distance = HUGE_VAL;
+			CPoint2 l_ray_end;
+			l_ray_end = CPoint2(f_ray_start_pt) + CPoint2(f_ray_direction) * f_max_search_dist;
+
+			CPoint3 l_ll_vert;
+			CPoint3 l_ur_vert;
+			CalculateBoundingBoxOnLine(l_ll_vert, l_ur_vert);
+			std::vector<CSegment2D> l_prf_segs;
+			int l_seg_id = 0;
+			for (size_t i = 1; i < size(); i++)
+			{
+				l_prf_segs.emplace_back(CSegment2D(this->at(i-1), this->at(i)));
+				l_prf_segs.back().SetID(l_seg_id);
+				l_seg_id += 1;
+			}
+			CQuadtree l_quadtree = BuildProfileQuadtree(l_prf_segs);
+			std::vector<IGeometricalObject2D*> l_found_objects;
+
+			bool l_intersection_found = false;
+			for (auto l_seg_it = l_found_objects.begin(); l_seg_it != l_found_objects.end(); l_seg_it++)
+			{
+				CSegment2D* l_seg = dynamic_cast<CSegment2D*>(*l_seg_it);
+				if (l_seg)
+				{
+					CPoint2 l_int_pt;
+					const cgeom_algs::ESegmentIntersectionResult l_res = cgeom_algs::SegmentSegmentIntersection(l_int_pt, 
+																											    l_seg->GetStartPt(), 
+																											    l_seg->GetEndPt(),
+																											    f_ray_start_pt,
+																											    l_ray_end);
+					if (l_res == cgeom_algs::ESegmentIntersectionResult::Inside)
+					{
+						l_intersection_found = true;
+						double l_current_distance = Distance(l_int_pt, f_ray_start_pt);
+						if (l_current_distance < l_minimum_distance)
+						{
+							l_minimum_distance = l_current_distance;
+							f_intersection_point = l_int_pt;
+							f_intersected_seg_id = l_seg->GetID();
+						}
+					}
+				}
+			}
+			
+			return l_intersection_found;
+		}
+
 		/**
 		* @brief Interpolates intermediate points along the profile so that the
 		*        distance between consecutive points does not exceed a specified maximum.
