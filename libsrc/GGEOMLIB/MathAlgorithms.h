@@ -811,7 +811,7 @@ namespace ggeomlib
 		* - If f_cos =  1.00004, returns acos(1.0) == 0.0.
 		* - If f_cos = -1.00004, returns acos(-1.0) == VALGEBRA_PI_GRECO.
 		*/
-		double GuardedACos(const double& f_cos, const double f_over_one_allowed_limit = DOUBLE_PRECISION_EPSILON)
+		inline double GuardedACos(const double& f_cos, const double f_over_one_allowed_limit = DOUBLE_PRECISION_EPSILON)
 		{
 			assert(f_cos >= -1.0 - f_over_one_allowed_limit && f_cos <= 1.0 + f_over_one_allowed_limit);
 
@@ -832,7 +832,7 @@ namespace ggeomlib
 		* - If f_sin =  1.00004, returns asin(1.0) == ALGEBRA_PI2.
 		* - If f_sin = -1.00004, returns asin(-1.0) == -ALGEBRA_PI2.
 		*/
-		double GuardedASin(const double& f_sin, const double f_over_one_allowed_limit = DOUBLE_PRECISION_EPSILON)
+		inline double GuardedASin(const double& f_sin, const double f_over_one_allowed_limit = DOUBLE_PRECISION_EPSILON)
 		{
 			assert(f_sin >= -1.0 - f_over_one_allowed_limit && f_sin <= 1.0 + f_over_one_allowed_limit);
 

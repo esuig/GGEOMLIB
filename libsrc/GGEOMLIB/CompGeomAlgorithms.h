@@ -74,12 +74,12 @@ namespace ggeomlib
 		* @param[out] f_bbox_min The minimum corner (lower-left) of the bounding box of the projected triangle.
 		* @param[out] f_bbox_max The maximum corner (upper-right) of the bounding box of the projected triangle.
 		*/
-		void GetTriangleProjectionBoundingBox(const CPoint3& f_vert_1,
-											  const CPoint3& f_vert_2,
-											  const CPoint3& f_vert_3,
-											  const unsigned int f_axis,
-											  CPoint2& f_bbox_min,
-											  CPoint2& f_bbox_max)
+		inline void GetTriangleProjectionBoundingBox(const CPoint3& f_vert_1,
+													 const CPoint3& f_vert_2,
+													 const CPoint3& f_vert_3,
+													 const unsigned int f_axis,
+													 CPoint2& f_bbox_min,
+													 CPoint2& f_bbox_max)
 		{
 			assert(f_axis < 3);
 
@@ -134,7 +134,7 @@ namespace ggeomlib
 					f_p.m_y <= std::max(f_a.m_y, f_b.m_y));
 		}
 
-		enum class SegmentIntersectionResult
+		enum class ESegmentIntersectionResult
 		{
 			Parallel,
 			Inside,
@@ -186,13 +186,13 @@ namespace ggeomlib
 		*         - SegmentIntersectionResult::OutsideSecond  if outside segment 2 only.
 		*         - SegmentIntersectionResult::OutsideBoth    if outside both segments.
 		* */
-		inline SegmentIntersectionResult SegmentSegmentIntersection(CPoint2& f_out_intersection_point,
-																    const CPoint2& f_a1,
-																    const CPoint2& f_b1,
-																    const CPoint2& f_a2,
-																    const CPoint2& f_b2,
-																    double f_parallelism_threshold,
-																    double f_intersection_threshold)
+		inline ESegmentIntersectionResult SegmentSegmentIntersection(CPoint2& f_out_intersection_point,
+																     const CPoint2& f_a1,
+																     const CPoint2& f_b1,
+																     const CPoint2& f_a2,
+																     const CPoint2& f_b2,
+																     double f_parallelism_threshold = COINC_THRESH,
+																     double f_intersection_threshold = COINC_THRESH)
 		{
 			const CPoint2 seg1 = f_b1 - f_a1;
 			const CPoint2 seg2 = f_b2 - f_a2;
@@ -200,7 +200,7 @@ namespace ggeomlib
 			const double l_cross_product_magnitude = CrossProductMagnitude(seg2, seg1);
 			if (std::fabs(l_cross_product_magnitude) < f_parallelism_threshold)
 			{
-				return SegmentIntersectionResult::Parallel;
+				return ESegmentIntersectionResult::Parallel;
 			}
 
 			struct EndpointPair { const CPoint2& m_p1; const CPoint2& m_p2; };
@@ -210,7 +210,7 @@ namespace ggeomlib
 				if (Distance(p1, p2) < f_intersection_threshold)
 				{
 					f_out_intersection_point = p1;
-					return SegmentIntersectionResult::Inside;
+					return ESegmentIntersectionResult::Inside;
 				}
 			}
 
@@ -227,11 +227,11 @@ namespace ggeomlib
 
 			f_out_intersection_point = f_a1 + t1 * seg1;
 
-			if (outside_seg1 && outside_seg2) return SegmentIntersectionResult::OutsideBoth;
-			if (outside_seg1)                 return SegmentIntersectionResult::OutsideFirst;
-			if (outside_seg2)                 return SegmentIntersectionResult::OutsideSecond;
+			if (outside_seg1 && outside_seg2) return ESegmentIntersectionResult::OutsideBoth;
+			if (outside_seg1)                 return ESegmentIntersectionResult::OutsideFirst;
+			if (outside_seg2)                 return ESegmentIntersectionResult::OutsideSecond;
 
-			return SegmentIntersectionResult::Inside;
+			return ESegmentIntersectionResult::Inside;
 		}
 
 		/**
@@ -313,6 +313,53 @@ namespace ggeomlib
 			if ((l_proj < 0.0) || (l_proj > l_seg_length))
 			{
 				return -1.0;
+			}
+
+			return std::sqrt(std::fabs(l_v1p_lensq - (l_proj * l_proj)));
+		}
+
+		/**
+		* @brief Computes the shortest distance from a 2D point to a line segment.
+		*
+		* This function calculates the distance from point `f_p` to the segment defined by
+		* endpoints `f_v1` and `f_v2` in 2D space. If the orthogonal projection of `f_p` onto 
+		* the infinite line defined by the segment falls outside the segment bounds, it returns
+		* the distance between the point and the closest endpoint of the segment.
+		* 
+		* @param[in] f_p                      The 2D point from which the distance is measured.
+		* @param[in] f_v1                     The first endpoint of the 2D segment.
+		* @param[in] f_v2                     The second endpoint of the 2D segment.
+		* @param[in] f_zero_length_segm_threshold Threshold for detecting degenerate segments (default is COINC_THRESH).
+		*
+		* @return
+		* - The minimum distance between the segment and the point
+		* - `-2.0` if the segment is degenerate (endpoints are considered coincident).
+		*/
+		inline double PointSegmentDistanceIncludingProjOutside(const CPoint2& f_p,
+															   const CPoint2& f_v1,
+															   const CPoint2& f_v2,
+															   double f_zero_length_segm_threshold = COINC_THRESH)
+		{
+			const CPoint2 l_seg = f_v2 - f_v1;
+			const double l_seg_length = l_seg.Length();
+
+			if (l_seg_length <= f_zero_length_segm_threshold)
+			{
+				return -2.0;
+			}
+
+			const CPoint2 l_v1p = f_p - f_v1;
+			const double l_v1p_lensq = l_v1p.LengthSq();
+
+			const double l_proj = Dot(l_seg, l_v1p) / l_seg_length;
+
+			if (l_proj < 0.0)
+			{
+				return Distance(f_v1, f_p);
+			}
+			if (l_proj > l_seg_length)
+			{
+				return Distance(f_v2, f_p);
 			}
 
 			return std::sqrt(std::fabs(l_v1p_lensq - (l_proj * l_proj)));
@@ -980,6 +1027,261 @@ namespace ggeomlib
 
 			return ESegmentRelation::NonParallelDisjoint;
 
+		}
+
+		/**
+		* @brief Computes the minimum squared distance between two 2D segments and
+		*        classifies their relative position.
+		*
+		* 2D port of SegmentSegmentDistance3D. Given two segments defined by points
+		* f_P0-f_P1 and f_Q0-f_Q1, computes the squared minimum distance between
+		* them, the parameters and the points on each segment where this minimum
+		* distance occurs, and the relation between the two segments (intersecting,
+		* touching, parallel, collinear, ...).
+		*
+		* The core closest-point computation is Dan Sunday's dist3D_Segment_to_Segment
+		* algorithm (D. Sunday, "Distance between 3D Lines & Segments",
+		* geomalgorithms.com, https://geomalgorithms.com/a07-_distance.html), adapted
+		* from the modified version in David Eberly's Geometric Tools sample
+		* DistanceSegments3 (https://github.com/davideberly/GeometricTools,
+		* GTE/Samples/Distance/DistanceSegments3/DistanceSegments3Console.cpp,
+		* Boost Software License 1.0), which takes point pairs as input and computes
+		* the closest points. The handling of degenerate (point-like) segments and
+		* the ESegmentRelation classification are additions specific to this
+		* implementation.
+		*
+		* Segments shorter than COINC_THRESH are treated as points. Two segments are
+		* considered intersecting or touching when their distance is below
+		* COINC_THRESH.
+		*
+		* Only the m_x and m_y members of CPoint2 are used; no operators or helper
+		* functions on CPoint2 are required.
+		*
+		* @warning As Eberly documents, Sunday's logic can return incorrect closest
+		*          points for nearly parallel segments (D below threshold). For a
+		*          robust alternative, see D. Eberly, "Robust Computation of Distance
+		*          Between Line Segments",
+		*          https://www.geometrictools.com/Documentation/DistanceLine3Line3.pdf,
+		*
+		* @param[in]  f_P0             Start point of the first segment.
+		* @param[in]  f_P1             End point of the first segment.
+		* @param[in]  f_Q0             Start point of the second segment.
+		* @param[in]  f_Q1             End point of the second segment.
+		* @param[out] f_dist_squared   Squared minimum distance between the segments.
+		* @param[out] s                Parameter of the closest point on the first
+		*                              segment, in [0, 1] (0 = f_P0, 1 = f_P1).
+		* @param[out] t                Parameter of the closest point on the second
+		*                              segment, in [0, 1] (0 = f_Q0, 1 = f_Q1).
+		* @param[out] f_point_on_seg_1 Closest point on the first segment
+		*                              (f_P0 + s * (f_P1 - f_P0)).
+		* @param[out] f_point_on_seg_2 Closest point on the second segment
+		*                              (f_Q0 + t * (f_Q1 - f_Q0)).
+		*
+		* @return Relation between the two segments:
+		*         - ESegmentRelation::Intersecting: the segments cross at an interior
+		*           point of both (or a point-like segment lies on the other one).
+		*         - ESegmentRelation::NonParallelTouchPoint: non-parallel segments
+		*           that touch at an endpoint of at least one of them.
+		*         - ESegmentRelation::NonParallelDisjoint: non-parallel segments that
+		*           do not touch (also returned for disjoint point-like segments).
+		*         - ESegmentRelation::ParallelDisjoint: parallel segments that do not
+		*           touch (on distinct lines, or collinear without overlap).
+		*         - ESegmentRelation::CollinearTouchingExtremes: collinear segments
+		*           sharing only an endpoint.
+		*         - ESegmentRelation::CollinearlOverlapping: collinear segments that
+		*           overlap along a portion of positive length.
+		*/
+		inline ESegmentRelation SegmentSegmentDistance2D(const CPoint2& f_P0,
+														 const CPoint2& f_P1,
+														 const CPoint2& f_Q0,
+														 const CPoint2& f_Q1,
+														 double& f_dist_squared,
+													 	 double& s,
+														 double& t,
+														 CPoint2& f_point_on_seg_1,
+														 CPoint2& f_point_on_seg_2)
+		{
+			const double l_eps2 = COINC_THRESH * COINC_THRESH;
+			bool l_segs_parallel = false;
+
+			const CPoint2 u = f_P1 - f_P0;
+			const CPoint2 v = f_Q1 - f_Q0;
+			const CPoint2 w = f_P0 - f_Q0;
+
+			const double l_seg_1_len_sq = Dot(u, u);
+			const double l_seg_2_len_sq = Dot(v, v);
+			const bool l_seg_1_is_pt = (l_seg_1_len_sq < l_eps2);
+			const bool l_seg_2_is_pt = (l_seg_2_len_sq < l_eps2);
+
+			if (l_seg_1_is_pt && l_seg_2_is_pt)
+			{
+				f_dist_squared = Dot(w, w);
+				s = t = 0.0;
+				f_point_on_seg_1 = f_P0;
+				f_point_on_seg_2 = f_Q0;
+
+				if (f_dist_squared < l_eps2)
+				{
+					return ESegmentRelation::Intersecting;
+				}
+				return ESegmentRelation::NonParallelDisjoint;
+			}
+
+			if (l_seg_1_is_pt)
+			{
+				s = 0.0;
+				t = std::min(1.0, std::max(0.0, Dot(w, v) / l_seg_2_len_sq));
+				f_point_on_seg_1 = f_P0;
+				f_point_on_seg_2 = Lerp(f_Q0, f_Q1, t);
+				const CPoint2 diff = f_point_on_seg_1 - f_point_on_seg_2;
+				f_dist_squared = Dot(diff, diff);
+
+				if (f_dist_squared < l_eps2)
+				{
+					return ESegmentRelation::Intersecting;
+				}
+				return ESegmentRelation::NonParallelDisjoint;
+			}
+
+			if (l_seg_2_is_pt)
+			{
+				s = std::min(1.0, std::max(0.0, -Dot(w, u) / l_seg_1_len_sq));
+				t = 0.0;
+				f_point_on_seg_1 = Lerp(f_P0, f_P1, s);
+				f_point_on_seg_2 = f_Q0;
+				const CPoint2 diff = f_point_on_seg_1 - f_point_on_seg_2;
+				f_dist_squared = Dot(diff, diff);
+
+				if (f_dist_squared < l_eps2)
+				{
+					return ESegmentRelation::Intersecting;
+				}
+				return ESegmentRelation::NonParallelDisjoint;
+			}
+
+			const double a = l_seg_1_len_sq;
+			const double b = Dot(u, v);
+			const double c = l_seg_2_len_sq;
+			const double d = Dot(u, w);
+			const double e = Dot(v, w);
+			const double D = a * c - b * b;
+			double sc, sN, sD = D;
+			double tc, tN, tD = D;
+
+			if (D < l_eps2)
+			{
+				sN = 0.0;
+				sD = 1.0;
+				tN = e;
+				tD = c;
+
+				l_segs_parallel = true;
+			}
+			else
+			{
+				sN = (b * e - c * d);
+				tN = (a * e - b * d);
+				if (sN < 0.0)
+				{
+					sN = 0.0;
+					tN = e;
+					tD = c;
+				}
+				else if (sN > sD)
+				{
+					sN = sD;
+					tN = e + b;
+					tD = c;
+				}
+			}
+
+			if (tN < 0.0)
+			{
+				tN = 0.0;
+				if (-d < 0.0)
+				{
+					sN = 0.0;
+				}
+				else if (-d > a)
+				{
+					sN = sD;
+				}
+				else
+				{
+					sN = -d;
+					sD = a;
+				}
+			}
+			else if (tN > tD)
+			{
+				tN = tD;
+				if ((-d + b) < 0.0)
+				{
+					sN = 0.0;
+				}
+				else if ((-d + b) > a)
+				{
+					sN = sD;
+				}
+				else
+				{
+					sN = (-d + b);
+					sD = a;
+				}
+			}
+
+			sc = (std::fabs(sN) < COINC_THRESH ? 0.0 : sN / sD);
+			tc = (std::fabs(tN) < COINC_THRESH ? 0.0 : tN / tD);
+
+			s = sc;
+			t = tc;
+			f_point_on_seg_1 = Lerp(f_P0, f_P1, sc);
+			f_point_on_seg_2 = Lerp(f_Q0, f_Q1, tc);
+			const CPoint2 diff = f_point_on_seg_1 - f_point_on_seg_2;
+			f_dist_squared = Dot(diff, diff);
+
+			if (l_segs_parallel)
+			{
+				const double l_cross_wu = Cross(w, u);
+				const bool l_collinear = (l_cross_wu * l_cross_wu) < l_eps2;
+				if (!l_collinear)
+				{
+					return ESegmentRelation::ParallelDisjoint;
+				}
+				const double t0 = Dot(f_Q0 - f_P0, u) / a;
+				const double t1 = Dot(f_Q1 - f_P0, u) / a;
+
+				const double l_min_t = std::min(t0, t1);
+				const double l_max_t = std::max(t0, t1);
+
+				const double l_overlap_min = std::max(0.0, l_min_t);
+				const double l_overlap_max = std::min(1.0, l_max_t);
+
+				if (l_overlap_max < l_overlap_min)
+				{
+					return ESegmentRelation::ParallelDisjoint;
+				}
+				if (std::fabs(l_overlap_max - l_overlap_min) < COINC_THRESH)
+				{
+					return ESegmentRelation::CollinearTouchingExtremes;
+				}
+				return ESegmentRelation::CollinearlOverlapping;
+			}
+
+			if (f_dist_squared < l_eps2)
+			{
+				const bool l_touch_at_endpoint = (s <= COINC_THRESH ||
+												  s >= 1.0 - COINC_THRESH ||
+												  t <= COINC_THRESH ||
+												  t >= 1.0 - COINC_THRESH);
+				if (l_touch_at_endpoint)
+				{
+					return ESegmentRelation::NonParallelTouchPoint;
+				}
+				return ESegmentRelation::Intersecting;
+			}
+
+			return ESegmentRelation::NonParallelDisjoint;
 		}
 
 		/**
@@ -1906,19 +2208,91 @@ namespace ggeomlib
 		{
 			CPoint2 l_vec_p_a = f_pt - f_pt_a;
 			CPoint2 l_vec_a_b = f_pt_b - f_pt_a;
-			double l_param = Dot(l_vec_p_a, l_vec_a_b) / l_vec_a_b.LengthSq();
+			const double l_len_sq = l_vec_a_b.LengthSq();
 			CPoint2 l_dist_seg = l_vec_p_a;
-
-			if (l_param >= 1)
+			if (l_len_sq > 0.0)
 			{
-				l_dist_seg = l_vec_p_a - l_vec_a_b;
-			}
-			else if (l_param > 0)
-			{
-				l_dist_seg = l_vec_p_a - (l_vec_a_b * l_param);
-			}
+				double l_param = Dot(l_vec_p_a, l_vec_a_b) / l_len_sq;
 
+				if (l_param >= 1)
+				{
+					l_dist_seg = l_vec_p_a - l_vec_a_b;
+				}
+				else if (l_param > 0)
+				{
+					l_dist_seg = l_vec_p_a - (l_vec_a_b * l_param);
+				}
+			}
 			return l_dist_seg.LengthSq();
+		}
+
+		/**
+		* @brief Computes the intersection points of two circles.
+		*
+		* Intersection points are appended to @p f_intersections; the vector is not
+		* cleared. Comparisons use COINC_THRESH as a tolerance, so circles that are
+		* tangent up to round-off still give their single touching point
+		*
+		* @param[in]  f_circle_1_cen   Center of the first circle
+		* @param[in]  f_circle_2_cen   Center of the second circle
+		* @param[in]  f_circle_1_rad   Radius of the first circle (must be >= 0).
+		* @param[in]  f_circle_2_rad   Radius of the second circle (must be >= 0).
+		* @param[out] f_intersections  Receives 1 point (tangent circles) or
+		*                              2 points (crossing circles). Left unchanged
+		*                              when the function returns false
+		*
+		* @return true if the circles intersect in one or two points;
+		*         false if they are separate, one lies strictly inside the other,
+		*         or the centers coincide (within COINC_THRESH)
+		*
+		* @note Concentric circles return false even when the radii are equal
+		*       (identical circles, infinitely many intersection points). Callers
+		*       that need to tell this case apart (e.g. arc-arc overlap) must test
+		*       for it separately
+		*/
+		inline bool CircleCircleIntersection(const CPoint2& f_circle_1_cen,
+											 const CPoint2& f_circle_2_cen,
+											 double f_circle_1_rad,
+											 double f_circle_2_rad,
+											 std::vector<CPoint2>& f_intersections)
+		{
+			assert(f_circle_1_rad >= 0 && f_circle_2_rad >= 0);
+
+			CPoint2 l_cen_cen_vec = f_circle_2_cen - f_circle_1_cen;
+			double l_cen_cen_sq = l_cen_cen_vec.LengthSq();
+			double l_cen_cen = sqrt(l_cen_cen_sq);
+
+			if (l_cen_cen < COINC_THRESH)
+			{
+				return false;
+			}
+
+			double l_sum = f_circle_1_rad + f_circle_2_rad;
+			double l_diff = fabs(f_circle_1_rad - f_circle_2_rad);
+
+			if (l_cen_cen > l_sum + COINC_THRESH || l_cen_cen < l_diff - COINC_THRESH)
+			{
+				return false;
+			}
+
+			double l_p = (l_cen_cen_sq + f_circle_1_rad * f_circle_1_rad - f_circle_2_rad * f_circle_2_rad) / (2 * l_cen_cen_sq);
+			double l_h_sq = f_circle_1_rad * f_circle_1_rad - l_p * l_p * l_cen_cen_sq;
+			double l_h = sqrt(fmax(0.0, l_h_sq));
+
+			CPoint2 l_mid_pt = f_circle_1_cen + l_cen_cen_vec * l_p;
+
+			if (l_h < COINC_THRESH)
+			{
+				f_intersections.emplace_back(l_mid_pt);
+				return true;
+			}
+
+			CPoint2 per = l_cen_cen_vec.GetPerpendicular() * (l_h / l_cen_cen);
+
+			f_intersections.emplace_back(l_mid_pt + per);
+			f_intersections.emplace_back(l_mid_pt - per);
+
+			return true;
 		}
 
 		/**

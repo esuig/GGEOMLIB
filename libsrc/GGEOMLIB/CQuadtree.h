@@ -47,19 +47,19 @@ namespace ggeomlib
 		}
 		/**
 		* @brief Queries the quadtree for segments intersecting the given rectangle.
-		* @param f_query_rect The query region.
-		* @param f_out_segments Output list filled with intersecting segments.
-		* @param f_strict_check If True, then only segments that collide with the query box will be returned
-		*						If False, then all items inside leaves colliding  with the query box will be returned
+		* @param f_query_rect   The query region.
+		* @param f_out_objects  Output list filled with geometrical objects found within the provided area
+		* @param f_strict_check If True, then only segments in the leaf that collide with the query box will be returned
+		*						If False, then all items inside leaves colliding with the query box will be returned
 		*/
 		inline void QueryRegion(const CAARectangle& f_query_rect, 
-							    std::vector<IGeometricalObject2D*>& f_out_segments,
+							    std::vector<IGeometricalObject2D*>& f_out_objects,
 							    const bool f_strict_check = true) const
 		{
-			f_out_segments.clear();
+			f_out_objects.clear();
 			if (m_root_node)
 			{
-				m_root_node->QueryRegion(f_query_rect, f_out_segments, f_strict_check);
+				m_root_node->QueryRegion(f_query_rect, f_out_objects, f_strict_check);
 			}
 		}
 

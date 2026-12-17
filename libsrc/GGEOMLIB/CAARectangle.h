@@ -68,6 +68,42 @@ namespace ggeomlib
 		}
 
 		/**
+		* @brief Enlarges the rectangle to include a given point.
+		*
+		* If the point is already inside the rectangle, nothing changes.
+		* Otherwise, the rectangle's boundaries are expanded to include it.
+		*
+		* @param f_new_pt The point used to enlarge the rectangle.
+		*/
+		inline void Enlarge(const CPoint2& f_new_pt)
+		{
+			if (ContainsPoint(f_new_pt))
+			{
+				return;
+			}
+
+			if (f_new_pt.m_x < m_lower_left_vert.m_x)
+			{
+				m_lower_left_vert.m_x = f_new_pt.m_x;
+			}
+			if (f_new_pt.m_y < m_lower_left_vert.m_y)
+			{
+				m_lower_left_vert.m_y = f_new_pt.m_y;
+			}
+			if (f_new_pt.m_x > m_upper_right_vert.m_x)
+			{
+				m_upper_right_vert.m_x = f_new_pt.m_x;
+			}
+			if (f_new_pt.m_y > m_upper_right_vert.m_y)
+			{
+				m_upper_right_vert.m_y = f_new_pt.m_y;
+			}
+
+			CalculateHalfDiagonal();
+			CalculateCentroid();
+		}
+
+		/**
 		* @brief Returns the lower-left vertex of the rectangle.
 		*
 		* @return A 2D vector representing the lower-left corner.

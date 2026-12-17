@@ -22,9 +22,7 @@ namespace ggeomlib
 		/**
 		* @brief Default constructor. Initializes an empty segment.
 		*/
-		CSegment2D():	
-			m_id(-1),
-			m_used(false)
+		CSegment2D()
 		{
 
 		}
@@ -37,9 +35,7 @@ namespace ggeomlib
 		CSegment2D(const CPoint2& f_start_pt,
 				   const CPoint2& f_end_pt):
 						m_start_pt(f_start_pt),
-						m_end_pt(f_end_pt),
-						m_id(-1),
-						m_used(false)
+						m_end_pt(f_end_pt)
 		{
 
 		}
@@ -73,7 +69,7 @@ namespace ggeomlib
 										const double f_x_max,
 										const double f_y_max) const override
 		{
-			cgeom_algs::Segment2DBoxIntersection(m_start_pt, m_end_pt, f_x_min, f_x_max, f_y_min, f_y_max);
+			return cgeom_algs::Segment2DBoxIntersection(m_start_pt, m_end_pt, f_x_min, f_x_max, f_y_min, f_y_max);
 		}
 
 		/**
@@ -113,51 +109,6 @@ namespace ggeomlib
 		}
 
 		/**
-		* @brief Sets the unique identifier for this segment.
-		*
-		* @param f_id Integer ID to assign to the segment.
-		*/
-		inline void SetID(const int f_id)
-		{
-			m_id = f_id;
-		}
-
-		/**
-		* @brief Gets the unique identifier of this segment.
-		*
-		* @return The integer ID assigned to the segment.
-		*/
-		inline int GetID() const
-		{
-			return m_id;
-		}
-
-		/**
-		* @brief Returns whether the segment is marked as used.
-		*
-		* This flag can be utilized by algorithms (e.g., intersection,
-		* chaining, or graph traversal routines) to indicate that the
-		* segment has already been processed.
-		*
-		* @return true if the segment is marked as used, false otherwise.
-		*/
-		inline bool GetUsed() const
-		{
-			return m_used;
-		}
-
-		/**
-		* @brief Marks the segment as used or unused.
-		*
-		* @param f_used Boolean flag indicating whether the segment
-		*               has been processed.
-		*/
-		inline void SetUsed(const bool f_used)
-		{
-			m_used = f_used;
-		}
-
-		/**
 		* @brief Computes the Euclidean length of the segment.
 		*
 		* The length is calculated as the distance between the start
@@ -169,6 +120,121 @@ namespace ggeomlib
 		{
 			return Distance(m_start_pt, m_end_pt);
 		}
+
+		/**
+		* @brief Checks whether this segment and another segment are collinear.
+		*
+		* Determines whether both endpoints of the other segment lie on the
+		* infinite line defined by this segment, using cross products and a
+		* configurable tolerance.
+		*
+		* @param f_other_seg The segment to check for collinearity.
+		* @param f_thresh Tolerance threshold for the cross product comparisons.
+		*                 Defaults to COINC_THRESH.
+		*
+		* @return true if both segments are collinear within the specified
+		*         tolerance, false otherwise.
+		*/
+		inline bool IsCollinear(const CSegment2D& f_other_seg, const double f_thresh = COINC_THRESH)
+		{
+			CPoint2 l_ab = m_end_pt - m_start_pt;
+			CPoint2 l_ac = f_other_seg.GetStartPt() - m_start_pt;
+			CPoint2 l_ad = f_other_seg.GetEndPt() - m_start_pt;
+
+			return std::abs(Cross(l_ab, l_ac)) < f_thresh && std::abs(Cross(l_ab, l_ad)) < f_thresh;
+		}
+
+		struct TSegmentOverlap
+		{
+			bool m_same_direction = false;
+			bool m_has_overlap = false;
+			CPoint2 m_overlap_start;
+			CPoint2 m_overlap_end;
+			std::vector<std::pair<CPoint2, CPoint2>> m_remaining_1;
+			std::vector<std::pair<CPoint2, CPoint2>> m_remaining_2;
+		};
+
+		TSegmentOverlap CalculateOverlap(const CSegment2D& f_other_seg) const
+		{
+			TSegmentOverlap l_result{};
+
+			const CPoint2& l_start_1 = m_start_pt;
+			const CPoint2& l_end_1 = m_end_pt;
+			const CPoint2& l_start_2 = f_other_seg.GetStartPt();
+			const CPoint2& l_end_2 = f_other_seg.GetEndPt();
+
+			CPoint2 l_dir_1 = l_end_1 - l_start_1;
+			CPoint2 l_dir_2 = l_end_2 - l_start_2;
+
+			double l_len1 = Length();
+			double l_len2 = f_other_seg.Length();
+
+			if (l_len1 == 0.0 || l_len2 == 0.0)
+			{
+				return l_result;
+			}
+
+			l_result.m_same_direction = Dot(l_dir_1, l_dir_2) > 0.0;
+
+			CPoint2 l_dir = l_dir_1 / l_len1;
+
+			double l_c = Dot(l_start_2 - l_start_1, l_dir);
+			double l_d = Dot(l_end_2 - l_start_1, l_dir);
+
+			double l_s2 = std::min(l_c, l_d);
+			double l_e2 = std::max(l_c, l_d);
+
+			double l_overlap_start = std::max(0.0, l_s2);
+			double l_overlap_end = std::min(l_len1, l_e2);
+
+			l_result.m_has_overlap = l_overlap_start < l_overlap_end;
+
+			if (!l_result.m_has_overlap)
+			{
+				l_result.m_remaining_1.emplace_back(l_start_1, l_end_1);
+				l_result.m_remaining_2.emplace_back(l_start_2, l_end_2);
+
+				return l_result;
+			}
+
+			l_result.m_overlap_start = l_start_1 + l_dir * l_overlap_start;
+			l_result.m_overlap_end = l_start_1 + l_dir * l_overlap_end;
+
+			if (l_overlap_start > 0.0)
+			{
+				l_result.m_remaining_1.emplace_back(l_start_1, l_result.m_overlap_start);
+			}
+			if (l_overlap_end < l_len1)
+			{
+				l_result.m_remaining_1.emplace_back(l_result.m_overlap_end, l_end_1);
+			}
+
+			if (l_c < l_d)
+			{
+				if (l_s2 < l_overlap_start)
+				{
+					l_result.m_remaining_2.emplace_back(l_start_2, l_result.m_overlap_start);
+				}
+				if (l_e2 > l_overlap_end)
+				{
+					l_result.m_remaining_2.emplace_back(l_result.m_overlap_end, l_end_2);
+				}
+			}
+			else
+			{
+				if (l_e2 > l_overlap_end)
+				{
+					l_result.m_remaining_2.emplace_back(l_start_2, l_result.m_overlap_end);
+				}
+				if (l_s2 < l_overlap_start)
+				{
+					l_result.m_remaining_2.emplace_back(l_result.m_overlap_start, l_end_2);
+				}
+			}
+
+			return l_result;
+		}
+
 
 	private:
 
@@ -209,14 +275,6 @@ namespace ggeomlib
 		* The end point of the segment.
 		*/
 		CPoint2 m_end_pt;
-		/**
-		* The ID of the segment
-		*/
-		int m_id;
-		/**
-		* Flag to be sued to signal such segment has been processed (can be used for different algorithms)
-		*/
-		bool m_used;
 	};
 }
 

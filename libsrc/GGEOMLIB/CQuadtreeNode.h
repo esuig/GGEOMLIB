@@ -113,8 +113,8 @@ namespace ggeomlib
 		* @param f_query_rect Query region.
 		* @param out_segments Accumulated list of found segments.
 		* @param visited Set of already visited segments to avoid duplicates.
-		* @param f_strict_check If True, then only segments that collide with the query box will be returned
-		*						If False, then all items inside leaves colliding  with the query box will be returned
+		* @param f_strict_check If True, then only segments inside the leaf that collide with the query box will be returned
+		*						If False, then all items inside leaves colliding with the query box will be returned
 		*/
 		void QueryRegionInternal(const CAARectangle& f_query_rect,
 								 std::vector<IGeometricalObject2D*>& f_out_segments,
@@ -130,10 +130,18 @@ namespace ggeomlib
 			{
 				for (IGeometricalObject2D* seg : m_segments)
 				{
-					if(seg->IntersectsWith2DBox(f_query_rect.GetXMin(), 
-												f_query_rect.GetYMin(), 
-												f_query_rect.GetXMax(), 
-												f_query_rect.GetYMax()))
+					bool l_to_be_pushed = true;
+					if (f_strict_check)
+					{
+						if (!seg->IntersectsWith2DBox(f_query_rect.GetXMin(),
+													  f_query_rect.GetYMin(),
+													  f_query_rect.GetXMax(),
+													  f_query_rect.GetYMax()))
+						{
+							l_to_be_pushed = false;
+						}
+					}
+					if (l_to_be_pushed)
 					{
 						if (f_visited_segs.insert(seg).second)
 						{

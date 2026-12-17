@@ -5,9 +5,13 @@
 
 #include <fstream>
 #include <map>
+#include <unordered_map>
 #include <deque>
+#include <set>
 
 #include "CPolyline.h"
+#include "CArc.h"
+#include "CQuadtree.h"
 
 namespace ggeomlib
 {
@@ -171,7 +175,7 @@ namespace ggeomlib
 		* @param f_ur_vert Reference to a vector that will hold the upper-right (maximum) corner
 		*				   of the bounding box.
 		*/
-		inline void ComputeBoundingBoxOnLine(CPoint3& f_ll_vert, CPoint3& f_ur_vert)
+		inline void ComputeBoundingBoxOnLine(CPoint3& f_ll_vert, CPoint3& f_ur_vert) const
 		{
 			if (!empty())
 			{
@@ -758,7 +762,712 @@ namespace ggeomlib
 				l_prf_it->Draw(f_color, f_redraw, f_bake, f_graph_ptr);
 			}
 		}
+
+		/**
+		* @brief Offsets the polygon by a given distance and returns the resulting profiles
+		*
+		* Builds the offset contour(s) of the polygon at f_offset_distance. One input
+		* polygon can give zero, one or several output profiles. Convex corners are handled 
+		* only with arcs. Arcs made at convex corners are approximated by line segments, 
+		* within the tolerance set by f_arc_approximation_thresh
+		*
+		* @param f_offset_distance          Offset distance. A positive value offsets
+		*                                   outward, a negative value inward
+		* @param f_offset_profiles          Receives the resulting offset polylines
+		* @param f_arc_approximation_thresh Largest allowed deviation (chord error)
+		*                                   between an offset arc and the line
+		*                                   segments that approximate it. Smaller
+		*                                   values give more segments
+		*
+		* @return	0 if offset was executed successfully, != 0 in case of error:
+		*			1 Invalid arc when generating offset elements
+		*			2 Invalid arc in splitted elements generation
+		*			3 Invalid segment when looking for near original elements
+		*			4 No element found to continue profile composition and profile still 
+		*			  not closed
+		*/
+		inline int PolygonOffset(const double f_offset_distance,
+								 CPolylinesList& f_offset_profiles,
+								 const double f_arc_approximation_thresh
+								 ) const
+		{
+
+			if (this->size() == 0)
+			{
+				return 0;
+			}
+			CPoint3 l_ll_vert_3;
+			CPoint3 l_ur_vert_3;
+			this->ComputeBoundingBoxOnLine(l_ll_vert_3, l_ur_vert_3);
+			if (fabs(l_ll_vert_3.m_z - l_ur_vert_3.m_z) > COINC_THRESH)
+			{
+				return 1;
+			}
+			const double l_z_level = l_ll_vert_3.m_z;
+			const CPoint2 l_ll_vert(l_ll_vert_3.m_x, l_ll_vert_3.m_y);
+			const CPoint2 l_ur_vert(l_ur_vert_3.m_x, l_ur_vert_3.m_y);
+
+
+			bool l_cw_arcs = true;
+			if (f_offset_distance > 0.0)
+			{
+				l_cw_arcs = false;
+			}
+
+			std::vector<std::vector<std::shared_ptr<IGeometricalObject2D>>> l_all_offsetted_objs;
+			CAARectangle l_offset_items_extents;
+			size_t l_all_offset_items_count = 0;
+			for (const auto& l_prf : *this)
+			{
+				const size_t l_prf_pts = l_prf.size();
+				if (l_prf_pts < 3)
+				{
+					continue;
+				}
+				if (!l_prf.CheckIfClosed())
+				{
+					continue;
+				}
+
+				std::vector<std::shared_ptr<IGeometricalObject2D>> l_offs_objs_prf;
+				l_offs_objs_prf.reserve(l_prf_pts - 1);
+				for (size_t i = 1; i < l_prf_pts; i++)
+				{
+					const CPoint2& l_start_seg = l_prf[i - 1];
+					const CPoint2& l_end_seg = l_prf[i];
+					CPoint2 l_next;
+					if (i != (l_prf_pts - 1))
+					{
+						l_next = l_prf[i + 1];
+					}
+					else
+					{
+						l_next = l_prf[1];
+					}
+					const CPoint2 l_curr_dir = (l_prf[i] - l_prf[i - 1]).GetUnitVector();
+					const CPoint2 l_curr_norm = -l_curr_dir.GetPerpendicular();
+					const CPoint2 l_next_dir = (l_next - l_end_seg).GetUnitVector();
+					const CPoint2 l_next_norm = -l_next_dir.GetPerpendicular();
+
+					const CPoint2 l_start_ofs_seg = l_start_seg + l_curr_norm * f_offset_distance;
+					const CPoint2 l_end_ofs_seg = l_end_seg + l_curr_norm * f_offset_distance;
+					const CPoint2 l_next_start_ofs_seg = l_end_seg + l_next_norm * f_offset_distance;
+					
+					l_offs_objs_prf.emplace_back(std::make_shared<CSegment2D>(l_start_ofs_seg, l_end_ofs_seg));
+					l_all_offset_items_count += 1;
+					l_offs_objs_prf.back()->SetID(int(l_all_offset_items_count));
+					l_offset_items_extents.Enlarge(l_start_ofs_seg);
+					l_offset_items_extents.Enlarge(l_end_ofs_seg);
+					
+					bool l_should_add_arc = false;
+					const int l_triplet_res = cgeom_algs::TripletOrientation(l_start_seg, l_end_seg, l_next);
+					if (((f_offset_distance > 0.0) && (l_triplet_res == 2))||
+						((f_offset_distance < 0.0) && (l_triplet_res == 1)))
+					{
+						l_should_add_arc = true;
+					}
+					if (l_should_add_arc)
+					{
+						std::shared_ptr l_arc_ptr = std::make_shared<CArc>(l_end_ofs_seg, l_next_start_ofs_seg, l_end_seg, l_cw_arcs);
+						if (!l_arc_ptr->GetIsValid())
+						{
+							return 1;
+						}
+						l_offs_objs_prf.emplace_back(l_arc_ptr);
+						l_all_offset_items_count += 1;
+						l_offs_objs_prf.back()->SetID(int(l_all_offset_items_count));
+						double l_arc_x_min = 0.0, l_arc_y_min = 0.0, l_arc_x_max = 0.0, l_arc_y_max = 0.0;
+						l_offs_objs_prf.back()->Bounds(l_arc_x_min, l_arc_y_min, l_arc_x_max, l_arc_y_max);
+						l_offset_items_extents.Enlarge(CPoint2(l_arc_x_min, l_arc_y_min));
+						l_offset_items_extents.Enlarge(CPoint2(l_arc_x_max, l_arc_y_max));
+
+					}
+
+				}
+				l_all_offsetted_objs.emplace_back(l_offs_objs_prf);
+			}
+
+
+			CQuadtree l_quadtree_offsetted_objs(l_offset_items_extents);
+			std::vector<IGeometricalObject2D*> l_all_offset_items_ptrs;
+			l_all_offset_items_ptrs.reserve(l_all_offset_items_count);
+			for (const auto& l_offset_items_prf : l_all_offsetted_objs)
+			{
+				for (const auto& l_offset_item : l_offset_items_prf)
+				{
+					l_all_offset_items_ptrs.emplace_back(l_offset_item.get());
+				}
+			}
+			l_quadtree_offsetted_objs.Build(l_all_offset_items_ptrs);
+			std::unordered_map<int, std::vector<CPoint2>> l_intersections_map;
+			std::set<TIntValuePair> l_tested_pairs;
+			for (const auto l_ofs_obj : l_all_offset_items_ptrs)
+			{
+				std::vector<IGeometricalObject2D*> l_found_objs;
+				double l_obj_x_min = 0.0, l_obj_y_min = 0.0, l_obj_x_max = 0.0, l_obj_y_max = 0.0;
+				l_ofs_obj->Bounds(l_obj_x_min, l_obj_y_min, l_obj_x_max, l_obj_y_max);
+				CAARectangle l_query_rect(CPoint2(l_obj_x_min - LOOSE_THRESH, l_obj_y_min - LOOSE_THRESH), CPoint2(l_obj_x_max + LOOSE_THRESH, l_obj_y_max + LOOSE_THRESH));
+				l_quadtree_offsetted_objs.QueryRegion(l_query_rect, l_found_objs);
+				const int l_curr_id = l_ofs_obj->GetID();
+				if (l_found_objs.size() > 0)
+				{
+					bool l_curr_is_arc = false;
+					CSegment2D* l_seg_ptr = dynamic_cast<CSegment2D*>(l_ofs_obj);
+					CArc* l_arc_ptr = dynamic_cast<CArc*>(l_ofs_obj);
+					if (l_arc_ptr)
+					{
+						l_curr_is_arc = true;
+					}
+					for (const auto l_found_obj_ptr : l_found_objs)
+					{
+						const int l_found_obj_id = l_found_obj_ptr->GetID();
+						if (l_curr_id == l_found_obj_id)
+						{
+							continue;
+						}
+						TIntValuePair l_val_pair(l_curr_id, l_found_obj_id);
+						if (!l_tested_pairs.insert(l_val_pair).second)
+						{
+							continue;
+						}
+						CSegment2D* l_found_seg_ptr = dynamic_cast<CSegment2D*>(l_found_obj_ptr);
+						CArc* l_found_arc_ptr = dynamic_cast<CArc*>(l_found_obj_ptr);
+						if (l_found_seg_ptr)
+						{
+							if (l_curr_is_arc)
+							{
+								std::vector<CPoint2> l_int_pts;
+								const int l_int_num = l_arc_ptr->IntersectWithSegment(l_found_seg_ptr->GetStartPt(), l_found_seg_ptr->GetEndPt(), l_int_pts);
+								
+								if (l_int_num == 1)
+								{
+									const CPoint2& l_int_pt = l_int_pts.front();
+									if ((Distance(l_int_pt, l_arc_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_arc_ptr->GetEndPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_found_seg_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_found_seg_ptr->GetEndPt()) < COINC_THRESH))
+									{
+										continue;
+									}
+								}
+								if (l_int_num > 0)
+								{
+									AddToIntersectionsMap(l_intersections_map, l_int_pts, l_curr_id, l_found_obj_id, true);
+								}
+							}
+							else
+							{
+								CPoint2 l_int_pt;
+								const cgeom_algs::ESegmentIntersectionResult l_res =  cgeom_algs::SegmentSegmentIntersection(l_int_pt, l_seg_ptr->GetStartPt(), l_seg_ptr->GetEndPt(),
+																															 l_found_seg_ptr->GetStartPt(), l_found_seg_ptr->GetEndPt());
+								if (l_res == cgeom_algs::ESegmentIntersectionResult::Inside)
+								{
+									std::vector<CPoint2> l_int_pts;
+									l_int_pts.emplace_back(l_int_pt);
+									AddToIntersectionsMap(l_intersections_map, l_int_pts, l_curr_id, l_found_obj_id, true);
+								}
+								if (l_res == cgeom_algs::ESegmentIntersectionResult::Parallel)
+								{
+									if (l_seg_ptr->IsCollinear(*l_found_seg_ptr))
+									{
+										CSegment2D::TSegmentOverlap l_overlap_data = l_seg_ptr->CalculateOverlap(*l_found_seg_ptr);
+										if (l_overlap_data.m_has_overlap)
+										{
+											if (l_overlap_data.m_remaining_1.size() == 0)
+											{
+												l_ofs_obj->SetUsed(true);
+											}
+											else
+											{
+												std::vector<CPoint2> l_intervals;
+												l_intervals.emplace_back(l_overlap_data.m_overlap_start);
+												l_intervals.back().SetIntVal1(-1);
+												l_intervals.emplace_back(l_overlap_data.m_overlap_end);
+												l_intervals.back().SetIntVal1(-1);
+												AddToIntersectionsMap(l_intersections_map, l_intervals, l_curr_id, l_curr_id, false);
+											}
+											if (l_overlap_data.m_remaining_2.size() == 0)
+											{
+												l_found_seg_ptr->SetUsed(true);
+											}
+											else
+											{
+												std::vector<CPoint2> l_intervals;
+												l_intervals.emplace_back(l_overlap_data.m_overlap_start);
+												l_intervals.back().SetIntVal1(-1);
+												l_intervals.emplace_back(l_overlap_data.m_overlap_end);
+												l_intervals.back().SetIntVal1(-1);
+												AddToIntersectionsMap(l_intersections_map, l_intervals, l_found_obj_id, l_found_obj_id, false);
+											}
+										}
+									}
+								}
+							}
+						}
+						else
+						{
+							if (l_curr_is_arc)
+							{
+								std::vector<CPoint2> l_int_pts;
+								const int l_int_num = l_arc_ptr->IntersectWithArc(*l_found_arc_ptr, l_int_pts);
+								if (l_int_num == 1)
+								{
+									const CPoint2& l_int_pt = l_int_pts.front();
+									if ((Distance(l_int_pt, l_arc_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_arc_ptr->GetEndPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_found_arc_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_found_arc_ptr->GetEndPt()) < COINC_THRESH))
+									{
+										continue;
+									}
+								}
+								if (l_int_num > 0)
+								{
+									AddToIntersectionsMap(l_intersections_map, l_int_pts, l_curr_id, l_found_obj_id, true);
+								}
+							}
+							else
+							{
+								std::vector<CPoint2> l_int_pts;
+								const int l_int_num = l_found_arc_ptr->IntersectWithSegment(l_seg_ptr->GetStartPt(), l_seg_ptr->GetEndPt(), l_int_pts);
+								if (l_int_num == 1)
+								{
+									const CPoint2& l_int_pt = l_int_pts.front();
+									if ((Distance(l_int_pt, l_found_arc_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_found_arc_ptr->GetEndPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_seg_ptr->GetStartPt()) < COINC_THRESH) ||
+										(Distance(l_int_pt, l_seg_ptr->GetEndPt()) < COINC_THRESH))
+									{
+										continue;
+									}
+								}
+								if (l_int_num > 0)
+								{
+									AddToIntersectionsMap(l_intersections_map, l_int_pts, l_curr_id, l_found_obj_id, true);
+								}
+							}
+						}
+					}
+				}
+			}
+
+			
+			int l_obj_prt_id = 0;
+			std::vector<std::shared_ptr<IGeometricalObject2D>> l_all_offsetted_objs_portions;
+			for (const auto& l_offset_items_prf : l_all_offsetted_objs)
+			{
+				for (const auto& l_offset_item : l_offset_items_prf)
+				{
+					if (l_offset_item->GetUsed())
+					{
+						continue;
+					}
+					const int l_item_id = l_offset_item->GetID();
+					auto l_map_it = l_intersections_map.find(l_item_id);
+					if (l_map_it != l_intersections_map.end())
+					{
+						CSegment2D* l_seg_ptr = dynamic_cast<CSegment2D*>(l_offset_item.get());
+						CArc* l_arc_ptr = dynamic_cast<CArc*>(l_offset_item.get());
+						if (l_seg_ptr)
+						{
+							std::sort(l_map_it->second.begin(), l_map_it->second.end(),
+								[l_seg_ptr](const CPoint2& a, const CPoint2& b)
+								{
+									return Distance(a, l_seg_ptr->GetStartPt()) < Distance(b, l_seg_ptr->GetStartPt());
+								});
+
+							std::vector<CPoint2> l_all_points;
+							l_all_points.push_back(l_seg_ptr->GetStartPt());
+							for (const auto& p : l_map_it->second)
+							{
+								if (Distance(l_all_points.back(), p) > COINC_THRESH)
+								{
+									l_all_points.push_back(p);
+								}
+							}
+							if (Distance(l_all_points.back(), l_seg_ptr->GetEndPt()) > COINC_THRESH)
+							{
+								l_all_points.push_back(l_seg_ptr->GetEndPt());
+							}
+							
+							bool l_skip_portion = false;
+							for (size_t i = 0; i + 1 < l_all_points.size(); ++i)
+							{
+								const CPoint2& l_p1 = l_all_points[i];
+								const CPoint2& l_p2 = l_all_points[i + 1];
+								if (l_p1.GetIntVal1() == -1)
+								{
+									l_skip_portion = !l_skip_portion;
+								}
+								if (!l_skip_portion)
+								{
+									l_all_offsetted_objs_portions.emplace_back(std::make_shared<CSegment2D>(l_p1, l_p2));
+
+									l_all_offsetted_objs_portions.back()->SetID(l_obj_prt_id++);
+								}
+							}
+						}
+						else if (l_arc_ptr)
+						{
+							l_arc_ptr->SortPointsAlongArc(l_map_it->second);
+							std::shared_ptr<CArc> l_arc_ptr_0 = std::make_shared<CArc>(l_arc_ptr->GetStartPt(), l_map_it->second[0], l_arc_ptr->GetCenter(), l_arc_ptr->GetIsCW());
+							if (!l_arc_ptr_0->GetIsValid())
+							{
+								return 2;
+							}
+							l_all_offsetted_objs_portions.emplace_back(l_arc_ptr_0);
+							l_all_offsetted_objs_portions.back()->SetID(l_obj_prt_id);
+							l_obj_prt_id += 1;
+							if (l_map_it->second.size() > 1)
+							{
+								for (int i = 1; i < l_map_it->second.size(); i++)
+								{
+									std::shared_ptr<CArc> l_arc_ptr_1 = std::make_shared<CArc>(l_map_it->second[i - 1], l_map_it->second[i], l_arc_ptr->GetCenter(), l_arc_ptr->GetIsCW());
+									if (!l_arc_ptr_1->GetIsValid())
+									{
+										return 2;
+									}
+									l_all_offsetted_objs_portions.emplace_back(l_arc_ptr_1);
+									l_all_offsetted_objs_portions.back()->SetID(l_obj_prt_id);
+									l_obj_prt_id += 1;
+								}
+							}
+							
+							std::shared_ptr<CArc> l_arc_ptr_2 = std::make_shared<CArc>(l_map_it->second.back(), l_arc_ptr->GetEndPt(), l_arc_ptr->GetCenter(), l_arc_ptr->GetIsCW());
+							if (!l_arc_ptr_2->GetIsValid())
+							{
+								return 2;
+							}
+							l_all_offsetted_objs_portions.emplace_back(l_arc_ptr_2);
+							l_all_offsetted_objs_portions.back()->SetID(l_obj_prt_id);
+							l_obj_prt_id += 1;
+						}
+					}
+					else
+					{
+						l_all_offsetted_objs_portions.emplace_back(l_offset_item);
+						l_all_offsetted_objs_portions.back()->SetID(l_obj_prt_id);
+						l_obj_prt_id += 1;
+					}
+				}
+			}
+
+
+			std::vector<std::unique_ptr<IGeometricalObject2D>> l_input_prfs_segs;
+			std::vector<IGeometricalObject2D*> l_input_prfs_segs_raw;
+			size_t l_all_segs_num = 0;
+			for (const auto& l_prf : *this)
+			{
+				l_all_segs_num += (l_prf.size() - 1);
+			}
+			l_input_prfs_segs.reserve(l_all_segs_num);
+			l_input_prfs_segs_raw.reserve(l_all_segs_num);
+			for (const auto& l_prf : *this)
+			{
+				for (size_t l_ipoint = 1; l_ipoint < l_prf.size(); ++l_ipoint)
+				{
+					auto l_seg = std::make_unique<CSegment2D>(l_prf[l_ipoint - 1], l_prf[l_ipoint]);
+					l_input_prfs_segs_raw.emplace_back(l_seg.get());
+					l_input_prfs_segs.emplace_back(std::move(l_seg));
+				}
+			}
+
+
+			CQuadtree l_quadtree_original_segs(CAARectangle(l_ll_vert, l_ur_vert));
+			l_quadtree_original_segs.Build(l_input_prfs_segs_raw);
+			for (const auto& l_obj_portion : l_all_offsetted_objs_portions)
+			{
+				std::vector<IGeometricalObject2D*> l_found_items;
+				double l_obj_x_min = 0.0, l_obj_x_max = 0.0, l_obj_y_min = 0.0, l_obj_y_max = 0.0;
+				l_obj_portion->Bounds(l_obj_x_min, l_obj_y_min, l_obj_x_max, l_obj_y_max);
+				l_quadtree_original_segs.QueryRegion(CAARectangle(CPoint2(l_obj_x_min - fabs(f_offset_distance), l_obj_y_min - fabs(f_offset_distance)), 
+																  CPoint2(l_obj_x_max + fabs(f_offset_distance), l_obj_y_max + fabs(f_offset_distance))),
+													 l_found_items);
+				
+				bool l_keep_element = true;
+				if (l_found_items.size() > 0)
+				{
+					CSegment2D* l_seg_ptr = dynamic_cast<CSegment2D*>(l_obj_portion.get());
+					CArc* l_arc_ptr = dynamic_cast<CArc*>(l_obj_portion.get());
+					for (const auto& l_orig_item_ptr : l_found_items)
+					{
+						CSegment2D* l_found_seg_ptr = dynamic_cast<CSegment2D*>(l_orig_item_ptr);
+						if (l_found_seg_ptr)
+						{
+							if (l_seg_ptr)
+							{
+								double l_dist_sq = 0.0;
+								double l_s = 0.0, l_t = 0.0;
+								CPoint2 l_pt_on_seg_1, l_pt_on_seg_2;
+								cgeom_algs::SegmentSegmentDistance2D(l_found_seg_ptr->GetStartPt(), l_found_seg_ptr->GetEndPt(),
+																	 l_seg_ptr->GetStartPt(), l_seg_ptr->GetEndPt(),
+																	 l_dist_sq, l_s, l_t, l_pt_on_seg_1, l_pt_on_seg_2);
+								const double l_dist = std::sqrt(l_dist_sq);
+								if ((l_dist - fabs(f_offset_distance)) < -COINC_THRESH)
+								{
+									l_keep_element = false;
+									l_seg_ptr->SetUsed(true);
+									break;
+								}
+							}
+							else if (l_arc_ptr)
+							{
+								std::vector<CPoint2> l_closest_pts;
+								const double l_min_dist = l_arc_ptr->MinDistanceToSegment(l_found_seg_ptr->GetStartPt(), l_found_seg_ptr->GetEndPt(), l_closest_pts);
+								if ((l_min_dist - fabs(f_offset_distance)) < -COINC_THRESH)
+								{
+									l_keep_element = false;
+									l_arc_ptr->SetUsed(true);
+									break;
+								}
+							}
+						}
+						else
+						{
+							return 3;
+						}
+					}
+				}
+				
+			}
+
+
+			std::vector<IGeometricalObject2D*> l_valid_offset_portions;
+			for (const auto& l_valid_obj_port : l_all_offsetted_objs_portions)
+			{
+				if (l_valid_obj_port->GetUsed())
+				{
+					continue;
+				}
+				l_valid_offset_portions.emplace_back(l_valid_obj_port.get());
+			}
+			CQuadtree l_valid_offset_portions_quadtree(l_offset_items_extents);
+			l_valid_offset_portions_quadtree.Build(l_valid_offset_portions);
+			CPolyline l_polyline_in_composition;
+			for (const auto l_geom_obj : l_valid_offset_portions)
+			{
+				if (l_geom_obj->GetUsed())
+				{
+					continue;
+				}
+				CSegment2D* l_seg_ptr = dynamic_cast<CSegment2D*>(l_geom_obj);
+				CArc* l_arc_ptr = dynamic_cast<CArc*>(l_geom_obj);
+				CPoint2 l_obj_start_pt;
+				CPoint2 l_obj_end_pt;
+				if (l_seg_ptr)
+				{
+					l_obj_start_pt = l_seg_ptr->GetStartPt();
+					l_obj_end_pt = l_seg_ptr->GetEndPt();
+				}
+				if (l_arc_ptr)
+				{
+					l_obj_start_pt = l_arc_ptr->GetEndPt();
+					l_obj_end_pt = l_arc_ptr->GetEndPt();
+				}
+				if (l_polyline_in_composition.size() == 0)
+				{
+					l_geom_obj->SetUsed(true);
+					
+					if (l_arc_ptr)
+					{
+						std::vector<CPoint2> l_arc_pts = l_arc_ptr->GetApproximationPolyline(f_arc_approximation_thresh);
+						for (size_t l_ipt = 0; l_ipt < l_arc_pts.size(); l_ipt++)
+						{
+							l_polyline_in_composition.emplace_back(CPoint3(l_arc_pts[l_ipt].m_x, l_arc_pts[l_ipt].m_y, l_z_level));
+						}
+					}
+					else
+					{
+						l_polyline_in_composition.emplace_back(CPoint3(l_obj_start_pt.m_x, l_obj_start_pt.m_y, l_z_level));
+						l_polyline_in_composition.emplace_back(CPoint3(l_obj_end_pt.m_x, l_obj_end_pt.m_y, l_z_level));
+					}
+				}
+
+				while (l_polyline_in_composition.size() > 0)
+				{
+					double l_obj_x_min = l_polyline_in_composition.back().m_x - LOOSE_THRESH;
+					double l_obj_y_min = l_polyline_in_composition.back().m_y - LOOSE_THRESH;
+					double l_obj_x_max = l_polyline_in_composition.back().m_x + LOOSE_THRESH;
+					double l_obj_y_max = l_polyline_in_composition.back().m_y + LOOSE_THRESH;
+					std::vector<IGeometricalObject2D*> l_found_objs;
+					l_valid_offset_portions_quadtree.QueryRegion(CAARectangle(CPoint2(l_obj_x_min, l_obj_y_min), CPoint2(l_obj_x_max, l_obj_y_max)), l_found_objs);
+					if (l_found_objs.size() > 0)
+					{
+						for (const auto& l_found_obj : l_found_objs)
+						{
+							if (l_found_obj->GetUsed())
+							{
+								continue;
+							}
+							CSegment2D* l_found_seg_ptr = dynamic_cast<CSegment2D*>(l_found_obj);
+							CArc* l_found_arc_ptr = dynamic_cast<CArc*>(l_found_obj);
+							if (l_found_seg_ptr)
+							{
+								const double l_dist = Distance(l_found_seg_ptr->GetStartPt(), l_polyline_in_composition.back());
+								if (l_dist < COINC_THRESH)
+								{
+									l_polyline_in_composition.emplace_back(CPoint3(l_found_seg_ptr->GetEndPt().m_x, l_found_seg_ptr->GetEndPt().m_y, l_z_level));
+
+									const double l_closing_dist = Distance(l_found_seg_ptr->GetEndPt(), l_polyline_in_composition.front());
+									if (l_closing_dist < COINC_THRESH)
+									{
+										f_offset_profiles.emplace_back(l_polyline_in_composition);
+										f_offset_profiles.back().CalculateBoundingBox();
+										f_offset_profiles.back().CalculateAreaAndOrientation();
+										l_polyline_in_composition.clear();
+									}
+									l_found_seg_ptr->SetUsed(true);
+								}
+							}
+							if (l_found_arc_ptr)
+							{
+								const double l_dist = Distance(l_found_arc_ptr->GetStartPt(), l_polyline_in_composition.back());
+								if (l_dist < COINC_THRESH)
+								{
+									std::vector<CPoint2> l_arc_pts = l_found_arc_ptr->GetApproximationPolyline(f_arc_approximation_thresh);
+									for (size_t l_ipt = 1; l_ipt < l_arc_pts.size(); l_ipt++)
+									{
+										l_polyline_in_composition.emplace_back(CPoint3(l_arc_pts[l_ipt].m_x, l_arc_pts[l_ipt].m_y, l_z_level));
+									}
+
+									const double l_closing_dist = Distance(l_found_arc_ptr->GetEndPt(), l_polyline_in_composition.front());
+									if (l_closing_dist < COINC_THRESH)
+									{
+										f_offset_profiles.emplace_back(l_polyline_in_composition);
+										f_offset_profiles.back().CalculateBoundingBox();
+										f_offset_profiles.back().CalculateAreaAndOrientation();
+										l_polyline_in_composition.clear();
+									}
+									l_found_arc_ptr->SetUsed(true);
+								}
+							}
+						}
+					}
+					else
+					{
+						return 4;
+					}
+				}
+			}
+
+
+			return 0;
+		}
+
 	private:
+
+		/**
+		* @brief An unordered pair of integers, always stored with the smaller value first.
+		*
+		* The constructor puts the two values in order, so  TIntValuePair(3, 1) and
+		* TIntValuePair(1, 3) are equal. This makes the struct useful as a key in
+		* ordered containers such as std::set or std::map, where the order of the
+		* two values should not matter (for example, an undirected edge between two node IDs).
+		*
+		* @invariant m_val_1 <= m_val_2
+		*/
+		struct TIntValuePair
+		{
+			/**
+			* @brief Builds a pair from two integers and stores them in ascending order
+			*
+			* If f_val_1 is greater than f_val_2, the two values are swapped, so that
+			* m_val_1 always holds the smaller value and m_val_2 the larger one.
+			*
+			* @param f_val_1 First integer value (either order is fine).
+			* @param f_val_2 Second integer value (either order is fine).
+			*/
+			TIntValuePair(int f_val_1, int f_val_2)
+			{
+				if (f_val_1 > f_val_2)
+				{
+					std::swap(f_val_1, f_val_2);
+				}
+
+				m_val_1 = f_val_1;
+				m_val_2 = f_val_2;
+			}
+
+			/**
+			* @brief Less-than comparison
+			*
+			* Compares m_val_1 first. If those are equal, compares m_val_2
+			*
+			* @param f_other The pair to compare with.
+			* @return true if this pair sorts before f_other, otherwise false.
+			*/
+			bool operator<(const TIntValuePair& f_other) const
+			{
+				if (m_val_1 != f_other.m_val_1)
+				{
+					return m_val_1 < f_other.m_val_1;
+				}
+				return m_val_2 < f_other.m_val_2;
+			}
+
+			/**
+			* @brief The smaller of the two values
+			*/
+			int m_val_1 = 0;
+			/**
+			* @brief The larger of the two values
+			*/
+			int m_val_2 = 0;
+		};
+
+		/**
+		* @brief Adds intersection points to the intersection map for one or two geometries.
+		*
+		* Adds the provided intersection points to the entries associated with the specified
+		* geometry IDs in the intersection map. If an entry already exists, the intersection
+		* points are appended to its existing vector. Otherwise, a new entry is created.
+		*
+		* If both geometry IDs are different, the intersection points are added to both
+		* corresponding entries. If the geometry IDs are identical, the points are added
+		* only once. This case is useful when adding artificial intersection points
+		* corresponding to an overlapped portion of a segment.
+		*
+		* @param f_inters_map	Map associating geometry IDs with their corresponding intersec-
+		*						tion points. Existing intersection points are preserved, and 
+		*						the new points are appended
+		* @param f_int_pts		Vector of intersection points to be added to the map
+		* @param f_id_geom_1	ID of the first geometry associated with the intersection points
+		* @param f_id_geom_2	ID of the second geometry associated with the intersection points
+		* @param f_add_to_both	Indicates whether the intersection points should be added to both 
+		*						geometries
+		*
+		* @note When @p f_id_geom_1 and @p f_id_geom_2 are identical, the intersection
+		*       points are added only once, regardless of the value of @p f_add_to_both.
+		*/
+		inline void AddToIntersectionsMap(std::unordered_map<int, std::vector<CPoint2>>& f_inters_map,
+										  const std::vector<CPoint2>& f_int_pts,
+										  const int f_id_geom_1,
+										  const int f_id_geom_2,
+										  const bool f_add_to_both) const
+		{
+			auto l_map_it_1 = f_inters_map.find(f_id_geom_1);
+			if (l_map_it_1 != f_inters_map.end())
+			{
+				l_map_it_1->second.insert(l_map_it_1->second.end(), f_int_pts.begin(), f_int_pts.end());
+			}
+			else
+			{
+				f_inters_map.emplace(std::make_pair(f_id_geom_1, f_int_pts));
+			}
+
+			if (f_id_geom_1 != f_id_geom_2)
+			{
+				auto l_map_it_2 = f_inters_map.find(f_id_geom_2);
+				if (l_map_it_2 != f_inters_map.end())
+				{
+					l_map_it_2->second.insert(l_map_it_2->second.end(), f_int_pts.begin(), f_int_pts.end());
+				}
+				else
+				{
+					f_inters_map.emplace(std::make_pair(f_id_geom_2, f_int_pts));
+				}
+			}
+		}
 
 		CAABox m_bounding_box;
 

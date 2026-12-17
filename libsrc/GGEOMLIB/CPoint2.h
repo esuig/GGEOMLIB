@@ -186,6 +186,8 @@ namespace ggeomlib
 			m_val_int_1 = f_p.m_val_int_1;
 			m_val_int_2 = f_p.m_val_int_2;
 			m_val_int_3 = f_p.m_val_int_3;
+			m_id = f_p.m_id;
+			m_used = f_p.m_used;
 			return *this;
 		}
 
@@ -519,6 +521,29 @@ namespace ggeomlib
 	inline double CrossProductMagnitude(const CPoint2& f_v1, const CPoint2& f_v2)
 	{
 		return (f_v1.m_pc[0] * f_v2.m_pc[1] - f_v2.m_pc[0] * f_v1.m_pc[1]);
+	}
+
+	/**
+	* @brief Computes the linear interpolation between two 2D points.
+	*
+	* Interpolates between points @p a and @p b using the parameter @p t.
+	*
+	* The interpolation is defined as: a + t * (b - a)
+	*
+	* @param[in] a The starting point.
+	* @param[in] b The ending point.
+	* @param[in] t The interpolation parameter:
+	*               - @c 0.0 returns @p a.
+	*               - @c 1.0 returns @p b.
+	               - Values between 0.0 and 1.0 return points along the segment.
+	*
+	* @return The interpolated 2D point.
+	*
+	* @note Values of @p t outside the interval [0, 1] perform extrapolation.
+	*/
+	inline CPoint2 Lerp(const CPoint2& a, const CPoint2& b, double t)
+	{
+		return CPoint2((1.0 - t) * a.m_x + t * b.m_x, (1.0 - t) * a.m_y + t * b.m_y);
 	}
 }
 #endif
